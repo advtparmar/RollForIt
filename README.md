@@ -72,3 +72,7 @@ Requires Xcode 16+ (uses file-system-synchronized project groups) and watchOS 10
 
 HealthKit-driven stats, WidgetKit complication for one-tap rolls, streaks + stat decay,
 oath mode, shareable result cards.
+
+## License
+
+[MIT](LICENSE)
