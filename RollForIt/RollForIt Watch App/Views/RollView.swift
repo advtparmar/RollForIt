@@ -10,7 +10,14 @@ struct RollView: View {
 
     @State private var difficulty: Difficulty
     @State private var mode: RollMode = .normal
+    // Advantage/disadvantage shows two dice: `roller` drives the left die
+    // (dice[0]) and also the single die in normal mode; `secondRoller` drives
+    // the right die (dice[1]). Whichever holds the *used* value gets the
+    // haptics/glow and the settled callback; `usedIndex` says which that is
+    // so the other die can be dimmed once it lands.
     @State private var roller = DieRoller()
+    @State private var secondRoller = DieRoller()
+    @State private var usedIndex: Int?
 
     // Digital Crown → impulse. We track step velocity to map "spin harder =
     // roll harder" (PLAN.md §1.3).
@@ -36,17 +43,17 @@ struct RollView: View {
                 die
                 controls
                 Button(action: rollTapped) {
-                    Text(roller.isRolling ? "Rolling…" : "Roll")
+                    Text(isRolling ? "Rolling…" : "Roll")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(roller.isRolling)
+                .disabled(isRolling)
             }
             .padding(.horizontal, 4)
         }
         .navigationTitle(decision.name)
         .navigationBarTitleDisplayMode(.inline)
-        .focusable(!roller.isRolling)
+        .focusable(!isRolling)
         .digitalCrownRotation(
             $crownValue,
             from: 0, through: 100_000, by: 1,
@@ -59,7 +66,10 @@ struct RollView: View {
         .sheet(item: $presented) { item in
             ResultView(result: item.result, decision: decision)
         }
-        .onDisappear { roller.reset() }
+        .onDisappear {
+            roller.reset()
+            secondRoller.reset()
+        }
     }
 
     // MARK: - Subviews
@@ -75,17 +85,30 @@ struct RollView: View {
         }
     }
 
+    private var isRolling: Bool { roller.isRolling || secondRoller.isRolling }
+
     @ViewBuilder
     private var die: some View {
         Group {
             if style == .cinematic {
-                CinematicDieView(
-                    face: roller.displayedFace,
-                    rotation: roller.rotation,
-                    glow: roller.glow,
-                    cracked: roller.cracked
-                )
-                .frame(height: 116)
+                if mode == .normal {
+                    CinematicDieView(
+                        face: roller.displayedFace,
+                        rotation: roller.rotation,
+                        glow: roller.glow,
+                        cracked: roller.cracked
+                    )
+                    .frame(height: 116)
+                } else {
+                    // Two dice side by side (PLAN.md §5.3). The die that
+                    // doesn't count fades once it lands: under advantage the
+                    // lower die dims, under disadvantage the higher one.
+                    HStack(spacing: 10) {
+                        pairDie(roller, dimmed: usedIndex == 1)
+                        pairDie(secondRoller, dimmed: usedIndex == 0)
+                    }
+                    .frame(height: 88)
+                }
             } else {
                 QuickDieFace(face: roller.displayedFace)
                     .frame(height: 96)
@@ -95,13 +118,26 @@ struct RollView: View {
         .onLongPressGesture(minimumDuration: 0.4) { toggleStyle() }
     }
 
+    private func pairDie(_ die: DieRoller, dimmed: Bool) -> some View {
+        CinematicDieView(
+            face: die.displayedFace,
+            rotation: die.rotation,
+            glow: die.glow,
+            cracked: die.cracked,
+            size: 76
+        )
+        .opacity(dimmed && die.hasLanded ? 0.35 : 1.0)
+        .scaleEffect(dimmed && die.hasLanded ? 0.85 : 1.0)
+        .animation(.easeOut(duration: 0.25), value: die.hasLanded)
+    }
+
     private var controls: some View {
         VStack(spacing: 6) {
             Picker("Difficulty", selection: $difficulty) {
                 ForEach(Difficulty.allCases) { d in Text(d.fullLabel).tag(d) }
             }
             .pickerStyle(.navigationLink)
-            .disabled(roller.isRolling)
+            .disabled(isRolling)
 
             Picker("Mode", selection: $mode) {
                 ForEach(RollMode.allCases) { m in
@@ -109,7 +145,7 @@ struct RollView: View {
                 }
             }
             .pickerStyle(.navigationLink)
-            .disabled(roller.isRolling)
+            .disabled(isRolling)
         }
     }
 
@@ -133,19 +169,41 @@ struct RollView: View {
     }
 
     private func performRoll(impulse: Double) {
-        guard !roller.isRolling else { return }
+        guard !isRolling else { return }
         let result = RollResult.roll(modifier: modifier, dc: difficulty.rawValue, mode: mode)
-        roller.roll(result: result, style: style, impulse: impulse) {
-            // Record only once the die has settled and been seen — backing out
-            // mid-tumble must not log a roll (or charge XP/compliance) for a
-            // result that was never shown.
+        // Record only once the die has settled and been seen — backing out
+        // mid-tumble must not log a roll (or charge XP/compliance) for a
+        // result that was never shown.
+        let finish = {
             store.record(result, for: decision)
             presented = PresentedResult(result: result)
+        }
+
+        if style == .cinematic && result.dice.count == 2 {
+            // Two dice: each lands on its own raw value; only the used one
+            // carries the haptics, glow/crack, and the settled callback. (On
+            // a tie both dice show the used value — treating the left as used
+            // is then purely cosmetic.) The unused die gets a slightly weaker,
+            // counter-rotating tumble so the pair doesn't move in lockstep.
+            let used = result.dice.firstIndex(of: result.usedRoll) ?? 0
+            usedIndex = used
+            roller.roll(landingOn: result.dice[0],
+                        asUsedDieFor: used == 0 ? result : nil,
+                        style: style, impulse: impulse,
+                        onSettled: used == 0 ? finish : nil)
+            secondRoller.roll(landingOn: result.dice[1],
+                              asUsedDieFor: used == 1 ? result : nil,
+                              style: style, impulse: impulse * 0.86,
+                              clockwise: false,
+                              onSettled: used == 1 ? finish : nil)
+        } else {
+            usedIndex = nil
+            roller.roll(result: result, style: style, impulse: impulse, onSettled: finish)
         }
     }
 
     private func toggleStyle() {
-        guard !roller.isRolling else { return }
+        guard !isRolling else { return }
         style = style.toggled
         Haptics.play(.click)
         withAnimation { styleToast = style.label }
@@ -157,7 +215,7 @@ struct RollView: View {
     // MARK: - Digital Crown
 
     private func handleCrown(_ newValue: Double) {
-        guard !roller.isRolling else { return }
+        guard !isRolling else { return }
         let step = Int(newValue)
         guard step != lastCrownStep else { return }
 
@@ -178,6 +236,9 @@ struct RollView: View {
             performRoll(impulse: impulseFromCrown())
         } else {
             roller.previewSpin()
+            if style == .cinematic && mode != .normal {
+                secondRoller.previewSpin(ticks: false)
+            }
         }
     }
 

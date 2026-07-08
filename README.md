@@ -15,7 +15,9 @@ The v1 loop from the plan is implemented:
 - **Preset decisions** — starter presets + full add/edit/delete, each keyed to an ability
   and a default DC.
 - **Roll screen** — DC picker (Easy 10 / Medium 15 / Hard 20), advantage/disadvantage,
-  Digital Crown spin with haptic ticks, tap-to-roll with a settling animation.
+  Digital Crown spin with haptic ticks, tap-to-roll with a settling animation. Advantage and
+  disadvantage tumble two dice side by side; the die that doesn't count dims when it lands
+  (see [docs/advantage-dice.gif](docs/advantage-dice.gif)).
 - **Quick / Cinematic roll styles** — Quick is a fast number-shuffle; Cinematic tumbles
   a 2D d20 that spins, slows, and settles on its face (nat 20 glows gold, nat 1 cracks).
   Chosen in Settings, long-press the die to switch on the fly; crown spin velocity drives

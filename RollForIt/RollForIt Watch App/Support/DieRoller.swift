@@ -21,6 +21,9 @@ final class DieRoller {
     /// Continuous rotation of the die shape, in degrees.
     var rotation: Double = 0
     var isRolling: Bool = false
+    /// True from the moment the true value is painted onto the settled face.
+    /// Views use it to dim the unused die of an advantage/disadvantage pair.
+    var hasLanded: Bool = false
     /// Nat 20 celebration / nat 1 "cracked die" states (PLAN.md §1.3 extras).
     var glow: Bool = false
     var cracked: Bool = false
@@ -53,41 +56,65 @@ final class DieRoller {
 
     // MARK: - Public API
 
-    /// Perform a roll. `impulse` (deg/s) only matters in cinematic mode —
-    /// higher spin = a longer, faster tumble.
+    /// Perform a normal single-die roll. `impulse` (deg/s) only matters in
+    /// cinematic mode — higher spin = a longer, faster tumble.
     func roll(result: RollResult,
               style: RollStyle,
               impulse: Double = defaultImpulse,
               onSettled: @escaping () -> Void) {
+        roll(landingOn: result.usedRoll, asUsedDieFor: result,
+             style: style, impulse: impulse, onSettled: onSettled)
+    }
+
+    /// Roll one die of an advantage/disadvantage pair (or a single die, via
+    /// the convenience above). The die tumbles and lands showing `value`.
+    ///
+    /// Pass the `RollResult` in `asUsedDieFor` only for the die that counts:
+    /// that one plays the haptic ticks + result haptic, glows/cracks on
+    /// nat 20/1, and fires `onSettled`. Pass `nil` for the unused die — it
+    /// tumbles silently and just lands on its value.
+    func roll(landingOn value: Int,
+              asUsedDieFor result: RollResult?,
+              style: RollStyle,
+              impulse: Double = defaultImpulse,
+              clockwise: Bool = true,
+              onSettled: (() -> Void)? = nil) {
         guard !isRolling else { return }
         cancelPending()
         isRolling = true
+        hasLanded = false
         glow = false
         cracked = false
 
         switch style {
-        case .quick:     rollQuick(result: result, onSettled: onSettled)
-        case .cinematic: rollCinematic(result: result, impulse: impulse, onSettled: onSettled)
+        case .quick:
+            rollQuick(value: value, result: result, onSettled: onSettled)
+        case .cinematic:
+            rollCinematic(value: value, result: result, impulse: impulse,
+                          clockwise: clockwise, onSettled: onSettled)
         }
     }
 
     /// Preview spin from crown movement while idle (before committing a roll).
-    func previewSpin() {
+    /// The second die of a pair previews with `ticks: false` so the crown
+    /// doesn't double-buzz.
+    func previewSpin(ticks: Bool = true) {
         guard !isRolling else { return }
         displayedFace = Int.random(in: 1...20)
-        Haptics.tick()
+        if ticks { Haptics.tick() }
     }
 
     func reset() {
         cancelPending()
         isRolling = false
+        hasLanded = false
         glow = false
         cracked = false
     }
 
     // MARK: - Quick
 
-    private func rollQuick(result: RollResult, onSettled: @escaping () -> Void) {
+    private func rollQuick(value: Int, result: RollResult?, onSettled: (() -> Void)?) {
         let swaps = 7
         let interval = 0.06
         for i in 0..<swaps {
@@ -95,27 +122,31 @@ final class DieRoller {
                 guard let self else { return }
                 let isLast = (i == swaps - 1)
                 withAnimation(.easeInOut(duration: 0.05)) {
-                    self.displayedFace = isLast ? result.usedRoll : Int.random(in: 1...20)
+                    self.displayedFace = isLast ? value : Int.random(in: 1...20)
                 }
-                Haptics.tick()
+                if result != nil { Haptics.tick() }
             }
         }
         schedule(after: Double(swaps) * interval + 0.05) { [weak self] in
             guard let self else { return }
-            self.settle(result: result, hold: self.quickHold, onSettled: onSettled)
+            self.settle(value: value, result: result, hold: self.quickHold, onSettled: onSettled)
         }
     }
 
     // MARK: - Cinematic
 
-    private func rollCinematic(result: RollResult, impulse omega0: Double, onSettled: @escaping () -> Void) {
+    private func rollCinematic(value: Int, result: RollResult?, impulse omega0: Double,
+                               clockwise: Bool, onSettled: (() -> Void)?) {
         let plan = Plan(omega0: omega0, k: k, omegaMin: omegaMin,
                         stepDegrees: stepDegrees, maxSwaps: maxSwaps)
 
         // Visual rotation: spin to a multiple of 360° so the die (and its
         // number) rests upright. Land just short, then spring in to settle.
-        let restAngle = (plan.totalRotation / 360).rounded() * 360
-        let approach = max(restAngle - 12, 0)
+        // The unused die of a pair spins counter-clockwise so the two don't
+        // tumble in lockstep.
+        let direction: Double = clockwise ? 1 : -1
+        let restAngle = (plan.totalRotation / 360).rounded() * 360 * direction
+        let approach = restAngle - 12 * direction
 
         withAnimation(.easeOut(duration: plan.duration)) {
             rotation = approach
@@ -131,7 +162,7 @@ final class DieRoller {
                 withAnimation(.easeInOut(duration: 0.04)) {
                     self.displayedFace = Int.random(in: 1...20)
                 }
-                Haptics.tick()
+                if result != nil { Haptics.tick() }
             }
         }
 
@@ -145,23 +176,27 @@ final class DieRoller {
         // Paint the result once the spring has visibly come to rest.
         schedule(after: plan.duration + 0.5) { [weak self] in
             guard let self else { return }
-            self.settle(result: result, hold: self.cinematicHold, onSettled: onSettled)
+            self.settle(value: value, result: result, hold: self.cinematicHold, onSettled: onSettled)
         }
     }
 
-    /// The die has stopped: paint the true value onto the settled face, fire
-    /// the result haptic, then hold before handing control back (so the
-    /// result sheet doesn't cover the landed die immediately).
-    private func settle(result: RollResult, hold: Double, onSettled: @escaping () -> Void) {
-        displayedFace = result.usedRoll
-        withAnimation(.easeOut(duration: 0.25)) {
-            glow = result.isNat20
-            cracked = result.isNat1
+    /// The die has stopped: paint its value onto the settled face and — for
+    /// the used die only — fire the result haptic and any glow/crack, then
+    /// hold before handing control back (so the result sheet doesn't cover
+    /// the landed die immediately).
+    private func settle(value: Int, result: RollResult?, hold: Double, onSettled: (() -> Void)?) {
+        displayedFace = value
+        hasLanded = true
+        if let result {
+            withAnimation(.easeOut(duration: 0.25)) {
+                glow = result.isNat20
+                cracked = result.isNat1
+            }
+            Haptics.forResult(result)
         }
-        Haptics.forResult(result)
         schedule(after: hold) { [weak self] in
             self?.isRolling = false
-            onSettled()
+            onSettled?()
         }
     }
 

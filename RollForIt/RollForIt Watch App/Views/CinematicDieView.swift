@@ -9,6 +9,9 @@ struct CinematicDieView: View {
     let rotation: Double
     var glow: Bool = false
     var cracked: Bool = false
+    /// Die width/height: 108 for a single die; advantage/disadvantage shows
+    /// a smaller pair side by side. The number scales with it.
+    var size: CGFloat = 108
 
     var body: some View {
         ZStack {
@@ -34,7 +37,7 @@ struct CinematicDieView: View {
             // Sized to stay inside the front face (its incircle radius is a
             // quarter of the die's width).
             Text("\(face)")
-                .font(.system(size: 31, weight: .heavy, design: .rounded))
+                .font(.system(size: size * 0.29, weight: .heavy, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(glow ? .yellow : .primary)
 
@@ -44,7 +47,7 @@ struct CinematicDieView: View {
                     .opacity(0.9)
             }
         }
-        .frame(width: 108, height: 108)
+        .frame(width: size, height: size)
         .rotationEffect(.degrees(rotation))
         .shadow(color: glow ? .yellow.opacity(0.6) : .clear, radius: 10)
         .scaleEffect(glow ? 1.06 : 1.0)

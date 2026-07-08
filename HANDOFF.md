@@ -134,8 +134,10 @@ Integrated flows compile but were never click-tested (only the isolated die engi
 - Crown: preview spin, flick-to-roll (`crownVelocity > 22`), impulse→tumble scaling.
 - Persistence across relaunch; XP crossing 100 → level-up overlay → +1 applied.
 - Decision CRUD incl. swipe-to-delete; History + compliance %.
-- Advantage/disadvantage result shows both dice. **Cinematic two-dice side-by-side is NOT built**
-  (PLAN §5.3 wants it) — currently cinematic shows a single die even with advantage.
+- **Two-dice cinematic is BUILT** (2026-07-08, PLAN §5.3): advantage/disadvantage shows a 76 pt
+  pair; left = `dice[0]`, right = `dice[1]`; the unused die tumbles counter-clockwise at
+  0.86× impulse, silently, and dims (0.35 opacity, 0.85 scale) once it lands. Verified via the
+  §6 harness (`docs/advantage-dice.gif`) — but not yet click-tested inside the real `RollView`.
 - Layout on 41 mm & 49 mm; haptic feel (device only).
 - Boundary: `total == dc` is a success; negative modifiers.
 
@@ -161,21 +163,19 @@ timjklein36.github.io/posts/physics_dice_rolls.
 
 ## 9. Git
 
-**Not yet committed** — the user runs git manually. `git init` has NOT been run (env reports it's not
-a repo). `.gitignore` is in place (ignores DerivedData, .DS_Store, etc.). When the user is ready:
-```sh
-cd "/Users/advaitparmar/Desktop/Masters/Projects/dnd-decision-roller"
-git init && git add -A && git commit -m "Roll For It v1 + cinematic die"
-```
+Repo lives at **https://github.com/advtparmar/RollForIt** (branch `main`, initialized 2026-07-08
+with the user's blessing — git actions are otherwise his call). `.gitignore` covers DerivedData,
+.DS_Store, and `.claude/settings.local.json`.
 
 ## 10. Suggested next steps (in the user's likely priority order)
 
 1. Click-test the integrated flows in §7 and fix anything that surfaces.
 2. Tune the cinematic feel (duration/spin count/glow) — needs judgement on the sim/device.
-3. **Two-dice cinematic** for advantage/disadvantage (PLAN §5.3).
-4. Add the unit-test target (§7).
-5. First-launch onboarding + empty states (PLAN §5.5).
+3. Add the unit-test target (§7).
+4. First-launch onboarding + empty states (PLAN §5.5).
+5. "Pseudo-3D" die polish (`rotation3DEffect` wobble) — user parked this 2026-07-08.
 6. Then v2: HealthKit-driven stats, WidgetKit complication, streaks/decay, die skins.
+   App Store release is deliberately deferred — functionality first.
 
 ## 11. User working style (from this session)
 
